@@ -2,6 +2,23 @@
 import { useEffect, useState } from "react";
 import api from "../services/api";
 
+const formatDate = (value) => new Date(value).toLocaleString();
+
+// Blob responses hide the JSON error message inside the blob
+async function errorText(err, fallback) {
+    const data = err.response?.data;
+
+    if (data instanceof Blob) {
+        try {
+            return JSON.parse(await data.text()).message || fallback;
+        } catch {
+            return fallback;
+        }
+    }
+
+    return data?.message || fallback;
+}
+
 function formatBytes(bytes) {
     if (bytes < 1024) return bytes + " B";
     if (bytes < 1024 * 1024) {
@@ -18,6 +35,10 @@ export default function Files() {
     const [selectedFileId, setSelectedFileId] = useState("");
     const [email, setEmail] = useState("");
     const [permission, setPermission] = useState("view_only");
+    const [expiresInHours, setExpiresInHours] = useState("");
+    const [maxDownloads, setMaxDownloads] = useState("");
+    const [sharePassword, setSharePassword] = useState("");
+    const [downloadPasswords, setDownloadPasswords] = useState({});
 
     const [selectedUpload, setSelectedUpload] = useState(null);
     const [message, setMessage] = useState("");
@@ -55,6 +76,11 @@ export default function Files() {
 
         if (!selectedUpload) {
             setError("Please select a file");
+            return;
+        }
+
+        if (selectedUpload.size > 4 * 1024 * 1024) {
+            setError("File is too large (maximum 4 MB)");
             return;
         }
 
@@ -108,17 +134,33 @@ export default function Files() {
         try {
             setError("");
 
+            const password = downloadPasswords[file.shareId];
+
             const response = await api.get(
                 `/files/shared/${file.shareId}/download`,
-                { responseType: "blob" }
+                {
+                    responseType: "blob",
+                    headers: password
+                        ? { "x-share-password": password }
+                        : undefined
+                }
             );
 
             downloadBlob(response.data, file.name);
 
+            setDownloadPasswords((prev) => ({
+                ...prev,
+                [file.shareId]: ""
+            }));
+
+            await loadAllFiles();
+
         } catch (err) {
             setError(
-                err.response?.data?.message ||
-                "Download failed or permission denied"
+                await errorText(
+                    err,
+                    "Download failed or permission denied"
+                )
             );
         }
     };
@@ -169,12 +211,18 @@ export default function Files() {
                 `/files/${selectedFileId}/share`,
                 {
                     email,
-                    permission
+                    permission,
+                    expiresInHours: expiresInHours || undefined,
+                    maxDownloads: maxDownloads || undefined,
+                    password: sharePassword || undefined
                 }
             );
 
             setMessage(response.data.message);
             setEmail("");
+            setExpiresInHours("");
+            setMaxDownloads("");
+            setSharePassword("");
             setSelectedFileId("");
 
             await loadAllFiles();
@@ -212,11 +260,11 @@ export default function Files() {
     };
 
     const cardStyle = {
-        background: "#ffffff",
-        color: "#222222",
-        border: "1px solid #dddddd",
-        borderRadius: "10px",
-        padding: "16px",
+        background: "var(--surface)",
+        color: "var(--text)",
+        border: "1px solid var(--border)",
+        borderRadius: "var(--r)",
+        padding: "20px",
         marginBottom: "14px"
     };
 
@@ -224,8 +272,10 @@ export default function Files() {
         padding: "8px 14px",
         margin: "5px",
         cursor: "pointer",
-        borderRadius: "6px",
-        border: "1px solid #cccccc"
+        borderRadius: "var(--r)",
+        background: "var(--surface-2)",
+        color: "var(--text)",
+        border: "1px solid var(--border)"
     };
 
     return (
@@ -234,18 +284,18 @@ export default function Files() {
             margin: "30px auto",
             padding: "20px"
         }}>
-            <h1>SecureLAN File Manager</h1>
+            <h1>SecureFile File Manager</h1>
 
             <p>
                 Upload, manage and securely share your files.
             </p>
 
             {message && (
-                <p style={{ color: "green" }}>{message}</p>
+                <p style={{ color: "var(--ok)" }}>{message}</p>
             )}
 
             {error && (
-                <p style={{ color: "red" }}>{error}</p>
+                <p style={{ color: "var(--danger)" }}>{error}</p>
             )}
 
             {/* UPLOAD */}
@@ -304,6 +354,9 @@ export default function Files() {
                                 setSelectedFileId(file.id);
                                 setEmail("");
                                 setPermission("view_only");
+                                setExpiresInHours("");
+                                setMaxDownloads("");
+                                setSharePassword("");
                             }}
                         >
                             Share File
@@ -315,8 +368,8 @@ export default function Files() {
                                 style={{
                                     marginTop: "15px",
                                     padding: "12px",
-                                    background: "#f3f5f7",
-                                    borderRadius: "8px"
+                                    background: "var(--surface-2)",
+                                    borderRadius: "var(--r)"
                                 }}
                             >
                                 <h4>Share: {file.name}</h4>
@@ -360,6 +413,69 @@ export default function Files() {
                                         View and download
                                     </option>
                                 </select>
+
+                                <label>Expires after</label>
+
+                                <select
+                                    value={expiresInHours}
+                                    onChange={(e) =>
+                                        setExpiresInHours(e.target.value)
+                                    }
+                                    style={{
+                                        display: "block",
+                                        padding: "9px",
+                                        margin: "8px 0"
+                                    }}
+                                >
+                                    <option value="">Never</option>
+                                    <option value="1">1 hour</option>
+                                    <option value="24">24 hours</option>
+                                    <option value="168">7 days</option>
+                                    <option value="720">30 days</option>
+                                </select>
+
+                                {permission === "view_download" && (
+                                    <>
+                                        <label>Download limit (optional)</label>
+
+                                        <input
+                                            type="number"
+                                            min="1"
+                                            max="1000"
+                                            value={maxDownloads}
+                                            onChange={(e) =>
+                                                setMaxDownloads(e.target.value)
+                                            }
+                                            placeholder="Unlimited"
+                                            style={{
+                                                display: "block",
+                                                width: "100%",
+                                                padding: "9px",
+                                                margin: "8px 0"
+                                            }}
+                                        />
+
+                                        <label>Password (optional)</label>
+
+                                        <input
+                                            type="password"
+                                            minLength={4}
+                                            maxLength={64}
+                                            autoComplete="new-password"
+                                            value={sharePassword}
+                                            onChange={(e) =>
+                                                setSharePassword(e.target.value)
+                                            }
+                                            placeholder="4 to 64 characters"
+                                            style={{
+                                                display: "block",
+                                                width: "100%",
+                                                padding: "9px",
+                                                margin: "8px 0"
+                                            }}
+                                        />
+                                    </>
+                                )}
 
                                 <button
                                     type="submit"
@@ -406,14 +522,51 @@ export default function Files() {
                             }
                         </p>
 
+                        {file.expiresAt && (
+                            <p className="share-meta">
+                                Expires: {formatDate(file.expiresAt)}
+                            </p>
+                        )}
+
+                        {file.downloadsLeft !== null &&
+                            file.downloadsLeft !== undefined && (
+                            <p className="share-meta">
+                                Downloads left: {file.downloadsLeft}
+                            </p>
+                        )}
+
+                        {file.permission === "view_download" &&
+                            file.hasPassword && (
+                            <input
+                                type="password"
+                                autoComplete="off"
+                                placeholder="Share password"
+                                value={downloadPasswords[file.shareId] || ""}
+                                onChange={(e) =>
+                                    setDownloadPasswords((prev) => ({
+                                        ...prev,
+                                        [file.shareId]: e.target.value
+                                    }))
+                                }
+                                style={{
+                                    display: "block",
+                                    padding: "9px",
+                                    margin: "8px 5px"
+                                }}
+                            />
+                        )}
+
                         {file.permission === "view_download" && (
                             <button
                                 style={buttonStyle}
+                                disabled={file.downloadsLeft === 0}
                                 onClick={() =>
                                     downloadSharedFile(file)
                                 }
                             >
-                                Download Shared File
+                                {file.downloadsLeft === 0
+                                    ? "Download limit reached"
+                                    : "Download Shared File"}
                             </button>
                         )}
 
@@ -454,11 +607,32 @@ export default function Files() {
 
                         <p>
                             Status: {
-                                share.isActive
-                                    ? "Active"
-                                    : "Revoked"
+                                !share.isActive
+                                    ? "Revoked"
+                                    : share.isExpired
+                                        ? "Expired"
+                                        : "Active"
                             }
                         </p>
+
+                        {share.expiresAt && (
+                            <p className="share-meta">
+                                Expires: {formatDate(share.expiresAt)}
+                            </p>
+                        )}
+
+                        {share.maxDownloads && (
+                            <p className="share-meta">
+                                Downloads used: {share.downloadCount} of{" "}
+                                {share.maxDownloads}
+                            </p>
+                        )}
+
+                        {share.hasPassword && (
+                            <p className="share-meta">
+                                Password protected
+                            </p>
+                        )}
 
                         {share.isActive && (
                             <button

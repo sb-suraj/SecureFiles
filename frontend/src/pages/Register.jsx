@@ -41,7 +41,7 @@ const Register = () => {
         <div className="auth-container">
             <form className="auth-card" onSubmit={handleSubmit}>
                 <h1>Create Account</h1>
-                <p>Join SecureLAN</p>
+                <p>Join SecureFile</p>
 
                 {error && <div className="error">{error}</div>}
 

@@ -30,7 +30,7 @@ const Login = () => {
         <div className="auth-container">
             <form className="auth-card" onSubmit={handleSubmit}>
                 <h1>Welcome Back</h1>
-                <p>Login to SecureLAN</p>
+                <p>Login to SecureFile</p>
 
                 {error && <div className="error">{error}</div>}
 

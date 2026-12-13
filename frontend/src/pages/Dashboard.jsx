@@ -10,7 +10,7 @@ const Dashboard = () => {
             <h1>Welcome, {user?.name}!</h1>
 
             <p className="muted">
-                You are successfully logged in to SecureLAN.
+                You are successfully logged in to SecureFile.
             </p>
 
             {/* ACCOUNT INFORMATION */}

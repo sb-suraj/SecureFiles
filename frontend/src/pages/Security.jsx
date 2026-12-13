@@ -42,7 +42,7 @@ export default function Security() {
         background: "var(--surface)",
         color: "var(--text)",
         border: "1px solid var(--border)",
-        borderRadius: "18px",
+        borderRadius: "var(--r)",
         padding: "20px"
     };
 
@@ -78,7 +78,7 @@ export default function Security() {
             margin: "30px auto",
             padding: "20px"
         }}>
-            <h1>SecureLAN Security Dashboard</h1>
+            <h1>SecureFile Security Dashboard</h1>
 
             <p>
                 Monitor system activity and detected security threats.
