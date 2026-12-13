@@ -196,6 +196,11 @@ function ConvertTool({ mode, title, text, accept, outputExt, badge, disabled }) 
             return;
         }
 
+        if (file.size > 4 * 1024 * 1024) {
+            setError("File is too large (maximum 4 MB)");
+            return;
+        }
+
         const formData = new FormData();
         formData.append("file", file);
 
@@ -547,9 +552,8 @@ export default function Tools() {
 
             {user && available === false && (
                 <p className="alert" role="alert">
-                    The converter is not available. Install LibreOffice on the
-                    server (or set SOFFICE_PATH in backend/.env) and restart the
-                    backend.
+                    Word and PDF conversion is not available on this server.
+                    The PDF tools below still work in your browser.
                 </p>
             )}
 
