@@ -1,11 +1,96 @@
 
 import mongoose from "mongoose";
+import bcrypt from "bcryptjs";
 import File from "../models/File.js";
 import User from "../models/User.js";
 import FileShare from "../models/FileShare.js";
 
 import { readDecryptedFile } from "../services/fileService.js";
 import { recordAudit } from "../services/auditService.js";
+
+const MAX_EXPIRY_HOURS = 24 * 90;
+const MAX_DOWNLOAD_LIMIT = 1000;
+
+// Validates the optional expiry / download limit / password fields
+const buildShareOptions = async (body, permission) => {
+    const options = {
+        expiresAt: null,
+        maxDownloads: null,
+        hasPassword: false,
+        passwordHash: null
+    };
+
+    const { expiresInHours, maxDownloads, password } = body;
+
+    if (
+        expiresInHours !== undefined &&
+        expiresInHours !== null &&
+        expiresInHours !== ""
+    ) {
+        const hours = Number(expiresInHours);
+
+        if (!Number.isFinite(hours) || hours < 1 || hours > MAX_EXPIRY_HOURS) {
+            return { error: "Expiry must be between 1 hour and 90 days" };
+        }
+
+        options.expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000);
+    }
+
+    // Download limit and password only make sense when downloads are allowed
+    if (permission === "view_download") {
+        if (
+            maxDownloads !== undefined &&
+            maxDownloads !== null &&
+            maxDownloads !== ""
+        ) {
+            const limit = Number(maxDownloads);
+
+            if (
+                !Number.isInteger(limit) ||
+                limit < 1 ||
+                limit > MAX_DOWNLOAD_LIMIT
+            ) {
+                return {
+                    error: `Download limit must be a whole number from 1 to ${MAX_DOWNLOAD_LIMIT}`
+                };
+            }
+
+            options.maxDownloads = limit;
+        }
+
+        if (password !== undefined && password !== null && password !== "") {
+            if (
+                typeof password !== "string" ||
+                password.length < 4 ||
+                password.length > 64
+            ) {
+                return {
+                    error: "Share password must be 4 to 64 characters"
+                };
+            }
+
+            options.passwordHash = await bcrypt.hash(password, 12);
+            options.hasPassword = true;
+        }
+    }
+
+    return { options };
+};
+
+// Revert a claimed download if the file could not be delivered
+const releaseDownload = async (shareId) => {
+    await FileShare.updateOne(
+        { _id: shareId, downloadCount: { $gt: 0 } },
+        { $inc: { downloadCount: -1 } }
+    ).catch(() => {});
+};
+
+const notExpired = () => ({
+    $or: [
+        { expiresAt: null },
+        { expiresAt: { $gt: new Date() } }
+    ]
+});
 
 // SHARE A FILE
 export const shareFile = async (req, res) => {
@@ -55,6 +140,15 @@ export const shareFile = async (req, res) => {
             });
         }
 
+        const { options, error: optionsError } =
+            await buildShareOptions(req.body, permission);
+
+        if (optionsError) {
+            return res.status(400).json({
+                message: optionsError
+            });
+        }
+
         // Create new share or reactivate/update existing share
         const share = await FileShare.findOneAndUpdate(
             {
@@ -65,7 +159,9 @@ export const shareFile = async (req, res) => {
                 $set: {
                     ownerId,
                     permission,
-                    isActive: true
+                    isActive: true,
+                    downloadCount: 0,
+                    ...options
                 }
             },
             {
@@ -83,7 +179,10 @@ export const shareFile = async (req, res) => {
             message: "Owner shared a file with another student",
             metadata: {
                 recipientEmail: recipient.email,
-                permission: share.permission
+                permission: share.permission,
+                expiresAt: share.expiresAt,
+                maxDownloads: share.maxDownloads,
+                passwordProtected: share.hasPassword
             }
         });
 
@@ -93,7 +192,10 @@ export const shareFile = async (req, res) => {
                 id: share._id,
                 fileId: file._id,
                 recipient: recipient.email,
-                permission: share.permission
+                permission: share.permission,
+                expiresAt: share.expiresAt,
+                maxDownloads: share.maxDownloads,
+                hasPassword: share.hasPassword
             }
         });
 
@@ -112,7 +214,8 @@ export const getSharedWithMe = async (req, res) => {
     try {
         const shares = await FileShare.find({
             recipientId: req.user.id,
-            isActive: true
+            isActive: true,
+            ...notExpired()
         })
         .populate({
             path: "fileId",
@@ -134,6 +237,11 @@ export const getSharedWithMe = async (req, res) => {
                 mimeType: share.fileId.mimeType,
                 permission: share.permission,
                 sharedAt: share.createdAt,
+                expiresAt: share.expiresAt,
+                hasPassword: share.hasPassword,
+                downloadsLeft: share.maxDownloads
+                    ? Math.max(0, share.maxDownloads - share.downloadCount)
+                    : null,
                 owner: {
                     name: share.fileId.ownerId.name,
                     email: share.fileId.ownerId.email
@@ -157,6 +265,8 @@ export const getSharedWithMe = async (req, res) => {
 
 // DOWNLOAD A FILE SHARED WITH THE LOGGED-IN USER
 export const downloadSharedFile = async (req, res) => {
+    let claimedShareId = null;
+
     try {
         if (!mongoose.isValidObjectId(req.params.shareId)) {
             return res.status(400).json({
@@ -169,7 +279,7 @@ export const downloadSharedFile = async (req, res) => {
             recipientId: req.user.id,
             permission: "view_download",
             isActive: true
-        });
+        }).select("+passwordHash");
 
         if (!share) {
             // AUDIT LOG: UNAUTHORIZED ACCESS
@@ -187,6 +297,84 @@ export const downloadSharedFile = async (req, res) => {
             });
         }
 
+        // EXPIRY CHECK
+        if (share.expiresAt && share.expiresAt <= new Date()) {
+            await recordAudit(req, {
+                action: "SHARE_UNAVAILABLE",
+                success: false,
+                resourceId: share.fileId,
+                message: "Recipient tried to use an expired share",
+                metadata: { shareId: share._id, reason: "expired" }
+            });
+
+            return res.status(410).json({
+                message: "This share has expired"
+            });
+        }
+
+        // PASSWORD CHECK (sent in the x-share-password header)
+        if (share.hasPassword) {
+            const supplied = req.get("x-share-password") || "";
+
+            if (!supplied) {
+                return res.status(401).json({
+                    message: "This file is password protected",
+                    passwordRequired: true
+                });
+            }
+
+            const passwordOk = await bcrypt.compare(
+                supplied,
+                share.passwordHash || ""
+            );
+
+            if (!passwordOk) {
+                // Wrong passwords count towards anomaly detection
+                await recordAudit(req, {
+                    action: "ACCESS_DENIED",
+                    success: false,
+                    resourceId: share.fileId,
+                    message: "Incorrect password for a protected shared file",
+                    metadata: { shareId: share._id }
+                });
+
+                return res.status(401).json({
+                    message: "Incorrect share password",
+                    passwordRequired: true
+                });
+            }
+        }
+
+        // DOWNLOAD LIMIT (atomic, so parallel requests cannot exceed it)
+        const claimed = await FileShare.findOneAndUpdate(
+            {
+                _id: share._id,
+                isActive: true,
+                $or: [
+                    { maxDownloads: null },
+                    { $expr: { $lt: ["$downloadCount", "$maxDownloads"] } }
+                ]
+            },
+            { $inc: { downloadCount: 1 } },
+            { new: true }
+        );
+
+        if (!claimed) {
+            await recordAudit(req, {
+                action: "SHARE_UNAVAILABLE",
+                success: false,
+                resourceId: share.fileId,
+                message: "Recipient reached the download limit of a share",
+                metadata: { shareId: share._id, reason: "download_limit" }
+            });
+
+            return res.status(403).json({
+                message: "Download limit reached for this share"
+            });
+        }
+
+        claimedShareId = claimed._id;
+
         // Confirm file still exists and belongs to the recorded owner
         const file = await File.findOne({
             _id: share.fileId,
@@ -194,6 +382,8 @@ export const downloadSharedFile = async (req, res) => {
         });
 
         if (!file) {
+            await releaseDownload(claimedShareId);
+
             return res.status(404).json({
                 message: "Shared file is no longer available"
             });
@@ -209,7 +399,12 @@ export const downloadSharedFile = async (req, res) => {
         await recordAudit(req, {
             action: "SHARED_FILE_DOWNLOAD",
             resourceId: file._id,
-            message: "Recipient downloaded a shared file"
+            message: "Recipient downloaded a shared file",
+            metadata: {
+                shareId: share._id,
+                downloadsUsed: claimed.downloadCount,
+                downloadLimit: claimed.maxDownloads
+            }
         });
 
         const safeName = file.originalName.replace(
@@ -227,6 +422,10 @@ export const downloadSharedFile = async (req, res) => {
         res.send(decryptedBuffer);
 
     } catch (error) {
+        if (claimedShareId) {
+            await releaseDownload(claimedShareId);
+        }
+
         console.error("Shared download error:", error);
 
         res.status(500).json({
@@ -311,7 +510,14 @@ export const getMyShares = async (req, res) => {
                 recipientEmail: share.recipientId.email,
                 permission: share.permission,
                 isActive: share.isActive,
-                sharedAt: share.createdAt
+                sharedAt: share.createdAt,
+                expiresAt: share.expiresAt,
+                isExpired: Boolean(
+                    share.expiresAt && share.expiresAt <= new Date()
+                ),
+                maxDownloads: share.maxDownloads,
+                downloadCount: share.downloadCount,
+                hasPassword: share.hasPassword
             }));
 
         res.status(200).json({
