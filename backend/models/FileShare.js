@@ -30,6 +30,35 @@ const fileShareSchema = new mongoose.Schema(
         isActive: {
             type: Boolean,
             default: true
+        },
+
+        // Optional share controls
+        expiresAt: {
+            type: Date,
+            default: null
+        },
+
+        maxDownloads: {
+            type: Number,
+            default: null,
+            min: 1
+        },
+
+        downloadCount: {
+            type: Number,
+            default: 0
+        },
+
+        hasPassword: {
+            type: Boolean,
+            default: false
+        },
+
+        // bcrypt hash, never returned unless explicitly selected
+        passwordHash: {
+            type: String,
+            default: null,
+            select: false
         }
     },
     {
