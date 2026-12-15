@@ -2,52 +2,60 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
+import mongoose from "mongoose";
 
-import {
-    encryptFile,
-    decryptFile
-} from "./encryptionService.js";
+import { encryptFile, decryptFile } from "./encryptionService.js";
 
-const currentFile = fileURLToPath(import.meta.url);
-const currentDirectory = path.dirname(currentFile);
+// Encrypted files live in MongoDB (GridFS): Vercel has no permanent disk.
+const bucket = () =>
+    new mongoose.mongo.GridFSBucket(mongoose.connection.db, {
+        bucketName: "secure_storage"
+    });
 
-const storageDirectory = path.resolve(
-    currentDirectory,
+// Files uploaded by the old version are still read from this folder locally
+const legacyDirectory = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
     "../secure_storage"
 );
 
 export const saveEncryptedFile = async (buffer) => {
-    await fs.mkdir(storageDirectory, { recursive: true });
-
     const storageKey = crypto.randomUUID() + ".enc";
+    const { encrypted, iv, authTag } = encryptFile(buffer);
 
-    const {
-        encrypted,
-        iv,
-        authTag
-    } = encryptFile(buffer);
+    await new Promise((resolve, reject) => {
+        const stream = bucket().openUploadStream(storageKey);
+        stream.on("error", reject);
+        stream.on("finish", resolve);
+        stream.end(encrypted);
+    });
 
-    const filePath = path.join(storageDirectory, storageKey);
-
-    await fs.writeFile(filePath, encrypted, { flag: "wx" });
-
-    return {
-        storageKey,
-        iv,
-        authTag
-    };
+    return { storageKey, iv, authTag };
 };
 
-export const readDecryptedFile = async (storageKey, iv, authTag) => {
-    const filePath = path.join(storageDirectory, storageKey);
+const readEncrypted = async (storageKey) => {
+    const [found] = await bucket().find({ filename: storageKey }).toArray();
 
-    const encrypted = await fs.readFile(filePath);
+    if (!found) return fs.readFile(path.join(legacyDirectory, storageKey));
 
-    return decryptFile(encrypted, iv, authTag);
+    const chunks = [];
+    for await (const chunk of bucket().openDownloadStream(found._id)) {
+        chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
 };
+
+export const readDecryptedFile = async (storageKey, iv, authTag) =>
+    decryptFile(await readEncrypted(storageKey), iv, authTag);
 
 export const deleteStoredFile = async (storageKey) => {
-    const filePath = path.join(storageDirectory, storageKey);
+    const found = await bucket().find({ filename: storageKey }).toArray();
 
-    await fs.unlink(filePath);
+    if (found.length) {
+        for (const file of found) await bucket().delete(file._id);
+        return;
+    }
+
+    await fs.unlink(path.join(legacyDirectory, storageKey)).catch((error) => {
+        if (!["ENOENT", "EROFS"].includes(error.code)) throw error;
+    });
 };
