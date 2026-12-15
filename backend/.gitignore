@@ -1,4 +1,6 @@
 node_modules/
 .env
-certs/
-secure_storage/*
+*.pem
+backend/certs/
+backend/secure_storage/*
+frontend/dist/
