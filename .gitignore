@@ -4,3 +4,4 @@ node_modules/
 backend/certs/
 backend/secure_storage/*
 frontend/dist/
+.vercel
