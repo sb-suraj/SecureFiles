@@ -2,7 +2,6 @@
 
 Peer-to-peer file transfer and secure file management, built with React, Node.js, Express, MongoDB and WebRTC.
 
-Live site: https://securefiles-nine.vercel.app/
 
 ## Run locally
 
