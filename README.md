@@ -1,9 +1,26 @@
-Project renamed from SecureLAN to SecureFile. Copy these files over your project (same paths).
+# SecureFile
 
-Then: cd frontend && npm run build, and restart the backend.
+Peer-to-peer file transfer and secure file management, built with React, Node.js, Express, MongoDB and WebRTC.
 
-NOT renamed on purpose (renaming would break existing data / HTTPS):
-  - database name "securelan" in backend/.env (MONGO_URI)
-  - certificate files backend/certs/securelan-key.pem and securelan-cert.pem
-To rename those too, change the database name AND export your old data first,
-and rename the cert files together with the two lines in backend/server.js.
+Live site: https://securefiles-nine.vercel.app/
+
+## Run locally
+
+```
+npm install
+npm install --prefix frontend
+```
+
+Create `backend/.env` using `backend/.env.example`, then run:
+
+```
+node backend/server.js
+```
+
+In a second terminal:
+
+```
+npm run dev --prefix frontend
+```
+
+See `DEPLOY.md` for Vercel deployment.
