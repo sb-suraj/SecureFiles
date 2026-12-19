@@ -8,7 +8,8 @@ const generateToken = (user) => {
     return jwt.sign(
         {
             id: user._id,
-            role: user.role
+            role: user.role,
+            tv: user.tokenVersion || 0
         },
         process.env.JWT_SECRET,
         {
@@ -156,4 +157,75 @@ export const login = async (req, res) => {
             message: "Login failed"
         });
     }
+};
+// CHANGE PASSWORD
+export const changePassword = async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body;
+
+        if (!currentPassword || !newPassword) {
+            return res.status(400).json({
+                message: "Current and new password are required"
+            });
+        }
+
+        if (newPassword.length < 8) {
+            return res.status(400).json({
+                message: "New password must contain at least 8 characters"
+            });
+        }
+
+        if (currentPassword === newPassword) {
+            return res.status(400).json({
+                message: "New password must be different from the current one"
+            });
+        }
+
+        const user = await User.findById(req.user.id).select("+password");
+
+        const isMatch = await bcrypt.compare(currentPassword, user.password);
+
+        if (!isMatch) {
+            await recordAudit(req, {
+                action: "PASSWORD_CHANGE_FAILURE",
+                success: false,
+                message: "Password change failed: wrong current password"
+            });
+
+            return res.status(400).json({
+                message: "Current password is incorrect"
+            });
+        }
+
+        user.password = await bcrypt.hash(newPassword, 12);
+        user.tokenVersion = (user.tokenVersion || 0) + 1; // signs out other devices
+        await user.save();
+
+        await recordAudit(req, {
+            action: "PASSWORD_CHANGED",
+            message: "User changed their password"
+        });
+
+        res.status(200).json({
+            message: "Password changed successfully",
+            token: generateToken(user) // fresh token for this device
+        });
+
+    } catch (error) {
+        console.error("Change password error:", error);
+
+        res.status(500).json({
+            message: "Could not change password"
+        });
+    }
+};
+
+// LOGOUT (records the event; the browser deletes the token)
+export const logout = async (req, res) => {
+    await recordAudit(req, {
+        action: "LOGOUT",
+        message: "User logged out"
+    });
+
+    res.status(200).json({ message: "Logged out" });
 };
