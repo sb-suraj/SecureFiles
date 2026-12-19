@@ -834,3 +834,5 @@ table th { color: var(--muted); font-weight: 600; }
     .stamp-ring, .ticker-track { animation: none !important; }
     html { scroll-behavior: auto; }
 }
+.password-form { display: grid; gap: 4px; max-width: 420px; }
+.password-form input { width: 100%; margin: 6px 0; }

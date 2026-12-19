@@ -1,5 +1,6 @@
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
+import ChangePasswordCard from "../components/ChangePasswordCard";
 
 const Dashboard = () => {
     const { user } = useAuth();
@@ -60,6 +61,7 @@ const Dashboard = () => {
                     Open File Manager
                 </button>
             </div>
+                        <ChangePasswordCard />
 
             {/* ADMIN SECURITY DASHBOARD */}
             {user?.role === "admin" && (

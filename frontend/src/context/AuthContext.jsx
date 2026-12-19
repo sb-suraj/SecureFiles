@@ -55,14 +55,31 @@ export const AuthProvider = ({ children }) => {
         return response.data;
     };
 
-    const logout = () => {
+        const logout = async () => {
+        try {
+            await api.post("/auth/logout"); // audit log only, ignore failures
+        } catch (error) {
+            // token may already be expired, still log out locally
+        }
+
         localStorage.removeItem("token");
         setUser(null);
     };
 
+    const changePassword = async (currentPassword, newPassword) => {
+        const response = await api.post("/auth/change-password", {
+            currentPassword,
+            newPassword
+        });
+
+        localStorage.setItem("token", response.data.token);
+
+        return response.data;
+    };
+
     return (
         <AuthContext.Provider
-            value={{ user, loading, register, login, logout }}
+                       value={{ user, loading, register, login, logout, changePassword }}
         >
             {children}
         </AuthContext.Provider>
