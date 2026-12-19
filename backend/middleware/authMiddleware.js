@@ -25,6 +25,11 @@ export const protect = async (req, res, next) => {
                 message: "User no longer exists"
             });
         }
+         if ((decoded.tv ?? 0) !== (user.tokenVersion ?? 0)) {
+            return res.status(401).json({
+                message: "Session expired. Please log in again."
+            });
+        }
 
         req.user = {
             id: user._id,
