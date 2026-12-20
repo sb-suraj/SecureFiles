@@ -1,6 +1,6 @@
-
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import api from "../services/api";
+import FilePreviewModal from "../components/FilePreviewModal";
 
 const formatDate = (value) => new Date(value).toLocaleString();
 
@@ -44,6 +44,10 @@ export default function Files() {
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
+
+    const [search, setSearch] = useState("");
+    const [sortBy, setSortBy] = useState("newest");
+    const [preview, setPreview] = useState(null);
 
     const loadAllFiles = async () => {
         try {
@@ -259,6 +263,59 @@ export default function Files() {
         }
     };
 
+    // SEARCH + SORT
+    const visibleFiles = useMemo(() => {
+        const term = search.trim().toLowerCase();
+
+        const list = files.filter((f) =>
+            f.name.toLowerCase().includes(term)
+        );
+
+        const sorters = {
+            newest: (a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt),
+            oldest: (a, b) => new Date(a.uploadedAt) - new Date(b.uploadedAt),
+            "name-asc": (a, b) => a.name.localeCompare(b.name),
+            "name-desc": (a, b) => b.name.localeCompare(a.name),
+            "size-desc": (a, b) => b.size - a.size,
+            "size-asc": (a, b) => a.size - b.size
+        };
+
+        return [...list].sort(sorters[sortBy]);
+    }, [files, search, sortBy]);
+
+    // PREVIEW (images, PDF, TXT)
+    const canPreview = (file) =>
+        file.mimeType.startsWith("image/") ||
+        file.mimeType === "application/pdf" ||
+        file.mimeType === "text/plain";
+
+    const previewMyFile = async (file) => {
+        try {
+            setError("");
+
+            const response = await api.get(
+                `/files/${file.id}/download`,
+                { responseType: "blob" }
+            );
+
+            const blob = new Blob([response.data], { type: file.mimeType });
+
+            setPreview({
+                name: file.name,
+                type: file.mimeType,
+                url: window.URL.createObjectURL(blob)
+            });
+
+        } catch (err) {
+            setError("Could not preview your file");
+        }
+    };
+
+    const closePreview = () => {
+        if (preview) window.URL.revokeObjectURL(preview.url);
+        setPreview(null);
+    };
+
     const cardStyle = {
         background: "var(--surface)",
         color: "var(--text)",
@@ -285,6 +342,10 @@ export default function Files() {
             padding: "20px"
         }}>
             <h1>SecureFile File Manager</h1>
+
+            {preview && (
+                <FilePreviewModal file={preview} onClose={closePreview} />
+            )}
 
             <p>
                 Upload, manage and securely share your files.
@@ -325,14 +386,57 @@ export default function Files() {
             <section>
                 <h2>My Files</h2>
 
+                <div
+                    style={{
+                        display: "flex",
+                        gap: "10px",
+                        flexWrap: "wrap",
+                        marginBottom: "14px"
+                    }}
+                >
+                    <input
+                        type="search"
+                        placeholder="Search files by name..."
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        style={{ flex: 1, minWidth: "200px", padding: "9px" }}
+                    />
+
+                    <select
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value)}
+                        style={{ padding: "9px" }}
+                    >
+                        <option value="newest">Newest first</option>
+                        <option value="oldest">Oldest first</option>
+                        <option value="name-asc">Name A to Z</option>
+                        <option value="name-desc">Name Z to A</option>
+                        <option value="size-desc">Largest first</option>
+                        <option value="size-asc">Smallest first</option>
+                    </select>
+                </div>
+
                 {files.length === 0 && <p>No uploaded files.</p>}
 
-                {files.map((file) => (
+                {files.length > 0 && visibleFiles.length === 0 && (
+                    <p>No files match "{search}".</p>
+                )}
+
+                {visibleFiles.map((file) => (
                     <div key={file.id} style={cardStyle}>
                         <h3>{file.name}</h3>
 
                         <p>Size: {formatBytes(file.size)}</p>
                         <p>Type: {file.mimeType}</p>
+
+                        {canPreview(file) && (
+                            <button
+                                style={buttonStyle}
+                                onClick={() => previewMyFile(file)}
+                            >
+                                Preview
+                            </button>
+                        )}
 
                         <button
                             style={buttonStyle}
